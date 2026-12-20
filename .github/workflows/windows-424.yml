@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: aeaec249c756d77870e828030b514d9c53dc4e53
+          ref: 1df9d955cb1013a9973ff15dbd5b830529114251
           persist-credentials: false
           sparse-checkout: |
             desktop
@@ -53,13 +53,13 @@ jobs:
           if (Test-Path $key) { throw "Expected clean runner" }
           @'
           import hashlib,zipfile,pathlib
-          with zipfile.ZipFile('../outputs/Windows-1.6.29/CurrentMusic-1.6.29-Windows-x64.zip') as z:
+          with zipfile.ZipFile('../outputs/Windows-1.6.30/CurrentMusic-1.6.30-Windows-x64.zip') as z:
               pathlib.Path('files.txt').write_text(''.join(hashlib.sha256(z.read(n)).hexdigest()+' '+n[13:]+'\n' for n in z.namelist()),encoding='utf-8')
           '@ | python -
           $flags=@('/nologo','/nostdlib','/target:winexe','/platform:x64','/codepage:65001',"/lib:$framework",'/r:mscorlib.dll,System.dll,System.Core.dll,System.IO.Compression.dll,System.Xaml.dll,System.Xml.dll,WindowsBase.dll,PresentationFramework.dll,PresentationCore.dll','/resource:files.txt,files','/resource:logo.png,logo','/resource:Layout.xaml,layout','Setup.cs')
           & $csc @flags /define:REMOVE /out:Uninstall.exe
           if($LASTEXITCODE){throw "uninstaller compile failed"}
-          & $csc @flags /out:Setup.exe /resource:Uninstall.exe,remove /resource:../outputs/Windows-1.6.29/CurrentMusic-1.6.29-Windows-x64.zip,payload
+          & $csc @flags /out:Setup.exe /resource:Uninstall.exe,remove /resource:../outputs/Windows-1.6.30/CurrentMusic-1.6.30-Windows-x64.zip,payload
           if($LASTEXITCODE){throw "installer compile failed"}
           function Install-Music([string]$options,[int]$expected){
             $p=Start-Process .\Setup.exe -ArgumentList "/quiet /nodesktop $options" -Wait -PassThru
@@ -76,11 +76,11 @@ jobs:
           if((Get-Content $jar) -ne 'previous' -or (Get-ItemProperty $key).DisplayVersion -ne '1.6.24'){throw 'Rollback failed'}
           Install-Music '' 0
           Install-Music '' 0
-          if((Get-FileHash $jar).Hash -ne $original -or (Get-Content "$root\user-data.txt") -ne 'preserve' -or (Get-ItemProperty $key).DisplayVersion -ne '1.6.29'){throw 'Upgrade failed'}
+          if((Get-FileHash $jar).Hash -ne $original -or (Get-Content "$root\user-data.txt") -ne 'preserve' -or (Get-ItemProperty $key).DisplayVersion -ne '1.6.30'){throw 'Upgrade failed'}
           Write-Output "PASS install, locked-file rollback, repair, repeated install, preserved user file"
       - name: Windows native smoke and WAV decode
         run: |
-          cd outputs/Windows-1.6.29/CurrentMusic
+          cd outputs/Windows-1.6.30/CurrentMusic
           & .\runtime\bin\java.exe -cp 'checks;app/*' WindowsSmoke
           if ($LASTEXITCODE) { exit 1 }
           @'
@@ -109,7 +109,7 @@ jobs:
       - name: Launch actual executable and capture application window
         if: '!cancelled() && steps.build.outcome != ''failure'''
         run: |
-          cd outputs/Windows-1.6.29/CurrentMusic
+          cd outputs/Windows-1.6.30/CurrentMusic
           Add-Type -AssemblyName System.Drawing
           Add-Type @'
           using System;
