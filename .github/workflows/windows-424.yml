@@ -1,0 +1,115 @@
+name: Windows desktop PR 424
+on:
+  push:
+    branches: [test/windows-424]
+    paths: [.github/workflows/windows-424.yml]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: desktop/windows
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0034e63e6c82c2e181d854147ea4d5ab0bd67aed
+          persist-credentials: false
+          sparse-checkout: |
+            desktop
+            app/src/main/res/font
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build launcher and dialog bridge
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /O2 /MT launcher.c user32.lib /Fe:CurrentMusic.exe /link /SUBSYSTEM:WINDOWS || exit /b 1
+          cl /nologo /O2 /MT /LD dialogs.c shell32.lib ole32.lib uuid.lib /Fe:CurrentDialogs.dll || exit /b 1
+      - name: Fetch Windows dependencies
+        run: |
+          python deps.py
+          if ($LASTEXITCODE) { exit 1 }
+          python fetch.py
+      - name: Build desktop from PR
+        id: build
+        run: |
+          java -cp gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain dist --no-daemon --max-workers=2
+          if ($LASTEXITCODE) { exit 1 }
+          javac -encoding UTF-8 -cp 'build/dist/*' -d build WindowsSmoke.java
+          if ($LASTEXITCODE) { exit 1 }
+          python pack.py
+      - name: Windows native smoke and WAV decode
+        run: |
+          cd outputs/Windows-1.6.19/CurrentMusic
+          & .\runtime\bin\java.exe -cp 'checks;app/*' WindowsSmoke
+          if ($LASTEXITCODE) { exit 1 }
+          @'
+          import wave,struct,math
+          with wave.open('tone.wav','wb') as f:
+              f.setparams((1,2,48000,0,'NONE','none'))
+              f.writeframes(b''.join(struct.pack('<h',int(8000*math.sin(i*math.pi*440/24000))) for i in range(96000)))
+          '@ | python -
+          @'
+          public class Decode {
+           public static void main(String[] args) throws Exception {
+            var a=Audio.INSTANCE;
+            a.prepare();
+            if(!a.decodable("tone.wav") || Math.abs(a.load("tone.wav")-2)>.01) throw new Exception("WAV failed");
+            System.out.println("WAV decode PASS 2s 48000Hz");
+            System.out.println("Mixers: "+javax.sound.sampled.AudioSystem.getMixerInfo().length);
+            a.cmd(4,0);a.cmd(1,0);Thread.sleep(1000);
+            System.out.println("Audio position="+a.cmd(0,0)+" error="+a.error());
+            a.cmd(7,0);
+           }
+          }
+          '@ | Set-Content Decode.java
+          javac -cp 'app/*' Decode.java
+          if ($LASTEXITCODE) { exit 1 }
+          & .\runtime\bin\java.exe '-Dfile.encoding=UTF-8' -cp '.;app/*' Decode
+      - name: Launch actual executable and capture application window
+        if: '!cancelled() && steps.build.outcome != ''failure'''
+        run: |
+          cd outputs/Windows-1.6.19/CurrentMusic
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public class Shot {
+           [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out System.Drawing.Rectangle rect);
+           [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
+          }
+          '@ -ReferencedAssemblies System.Drawing.Primitives
+          $app = Start-Process .\CurrentMusic.exe -PassThru
+          try {
+            for($i=0;$i -lt 60;$i++) {
+              Start-Sleep 1
+              $proc=Get-Process javaw -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq '流声音乐' } | Select-Object -First 1
+              if($proc){break}
+            }
+            if(!$proc){ throw 'No CurrentMusic window' }
+            Start-Sleep 12
+            $proc.Refresh()
+            if($proc.HasExited -or !$proc.Responding){throw 'Window stopped responding'}
+            $r=New-Object System.Drawing.Rectangle
+            if(![Shot]::GetWindowRect($proc.MainWindowHandle,[ref]$r)){throw 'Window rectangle missing'}
+            $bmp=[Drawing.Bitmap]::new($r.Width-$r.X,$r.Height-$r.Y)
+            $g=[Drawing.Graphics]::FromImage($bmp)
+            $dc=$g.GetHdc()
+            [Shot]::PrintWindow($proc.MainWindowHandle,$dc,2)
+            $g.ReleaseHdc($dc)
+            $g.Dispose()
+            $bmp.Save("$env:GITHUB_WORKSPACE\windows.png",[Drawing.Imaging.ImageFormat]::Png)
+            Write-Output "Window responsive $($bmp.Width)x$($bmp.Height)"
+            $bmp.Dispose()
+          } finally { taskkill /PID $app.Id /T /F }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Windows-424
+          path: windows.png
+          retention-days: 7
