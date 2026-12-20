@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 0034e63e6c82c2e181d854147ea4d5ab0bd67aed
+          ref: 1be5aa3d7ce26f786bb034bdb919dc9169b6f9ae
           persist-credentials: false
           sparse-checkout: |
             desktop
