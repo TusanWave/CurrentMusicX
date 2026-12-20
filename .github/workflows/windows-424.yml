@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c452c71e24a3985cdf222791270ba9c2894dcbc1
+          ref: 8b1f902f3b84a62ee82f0556ad23059a4d3a2735
           persist-credentials: false
           sparse-checkout: |
             desktop
@@ -43,9 +43,44 @@ jobs:
           javac -encoding UTF-8 -cp 'build/dist/*' -d build WindowsSmoke.java
           if ($LASTEXITCODE) { exit 1 }
           python pack.py
+      - name: Install, rollback a locked update and upgrade in place
+        run: |
+          cd installer
+          $framework = "${env:ProgramFiles(x86)}\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8"
+          $csc = "$env:ProgramFiles\Microsoft Visual Studio\2022\Enterprise\MSBuild\Current\Bin\Roslyn\csc.exe"
+          $root = "$env:RUNNER_TEMP\MusicUpgrade"
+          $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CurrentMusic.Desktop"
+          if (Test-Path $key) { throw "Expected clean runner" }
+          @'
+          import hashlib,zipfile,pathlib
+          with zipfile.ZipFile('../outputs/Windows-1.6.26/CurrentMusic-1.6.26-Windows-x64.zip') as z:
+              pathlib.Path('files.txt').write_text(''.join(hashlib.sha256(z.read(n)).hexdigest()+' '+n[13:]+'\n' for n in z.namelist()),encoding='utf-8')
+          '@ | python -
+          $flags=@('/nologo','/nostdlib','/target:winexe','/platform:x64','/codepage:65001',"/lib:$framework",'/r:mscorlib.dll,System.dll,System.Core.dll,System.IO.Compression.dll,System.Xaml.dll,System.Xml.dll,WindowsBase.dll,PresentationFramework.dll,PresentationCore.dll','/resource:files.txt,files','/resource:logo.png,logo','/resource:Layout.xaml,layout','Setup.cs')
+          & $csc @flags /define:REMOVE /out:Uninstall.exe
+          if($LASTEXITCODE){throw "uninstaller compile failed"}
+          & $csc @flags /out:Setup.exe /resource:Uninstall.exe,remove /resource:../outputs/Windows-1.6.26/CurrentMusic-1.6.26-Windows-x64.zip,payload
+          if($LASTEXITCODE){throw "installer compile failed"}
+          function Install-Music([string]$options,[int]$expected){
+            $p=Start-Process .\Setup.exe -ArgumentList "/quiet /nodesktop $options" -Wait -PassThru
+            if($p.ExitCode -ne $expected){throw "Setup returned $($p.ExitCode), expected $expected"}
+          }
+          Install-Music "/dir=$root" 0
+          $jar="$root\app\CurrentMusicWindows.jar"
+          $original=(Get-FileHash $jar).Hash
+          Set-Content "$root\user-data.txt" 'preserve'
+          Set-Content $jar 'previous'
+          Set-ItemProperty $key DisplayVersion '1.6.24'
+          $lock=[IO.File]::Open("$root\Uninstall.exe",'Open','Read','None')
+          try { Install-Music '' 1 } finally { $lock.Dispose() }
+          if((Get-Content $jar) -ne 'previous' -or (Get-ItemProperty $key).DisplayVersion -ne '1.6.24'){throw 'Rollback failed'}
+          Install-Music '' 0
+          Install-Music '' 0
+          if((Get-FileHash $jar).Hash -ne $original -or (Get-Content "$root\user-data.txt") -ne 'preserve' -or (Get-ItemProperty $key).DisplayVersion -ne '1.6.26'){throw 'Upgrade failed'}
+          Write-Output "PASS install, locked-file rollback, repair, repeated install, preserved user file"
       - name: Windows native smoke and WAV decode
         run: |
-          cd outputs/Windows-1.6.24/CurrentMusic
+          cd outputs/Windows-1.6.26/CurrentMusic
           & .\runtime\bin\java.exe -cp 'checks;app/*' WindowsSmoke
           if ($LASTEXITCODE) { exit 1 }
           @'
@@ -74,13 +109,15 @@ jobs:
       - name: Launch actual executable and capture application window
         if: '!cancelled() && steps.build.outcome != ''failure'''
         run: |
-          cd outputs/Windows-1.6.24/CurrentMusic
+          cd outputs/Windows-1.6.26/CurrentMusic
           Add-Type -AssemblyName System.Drawing
           Add-Type @'
           using System;
           using System.Runtime.InteropServices;
           public class Shot {
            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out System.Drawing.Rectangle rect);
+           [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
+           [DllImport("user32.dll")] public static extern void mouse_event(uint f,uint x,uint y,uint data,UIntPtr extra);
            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
           }
           '@ -ReferencedAssemblies System.Drawing.Primitives
@@ -106,6 +143,22 @@ jobs:
             $bmp.Save("$env:GITHUB_WORKSPACE\windows.png",[Drawing.Imaging.ImageFormat]::Png)
             Write-Output "Window responsive $($bmp.Width)x$($bmp.Height)"
             $bmp.Dispose()
+            $x=$r.X+330
+            $y=$r.Y+18
+            [Shot]::SetCursorPos($x,$y)
+            Start-Sleep -Milliseconds 350
+            [Shot]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+            try {
+              foreach($i in 1..12){
+                [Shot]::SetCursorPos(($x+$i*5),($y+$i*2)) | Out-Null
+                Start-Sleep -Milliseconds 75
+              }
+            } finally { [Shot]::mouse_event(4,0,0,0,[UIntPtr]::Zero) }
+            Start-Sleep 1
+            $after=New-Object System.Drawing.Rectangle
+            [Shot]::GetWindowRect($proc.MainWindowHandle,[ref]$after)
+            Write-Output "Drag delta $($after.X-$r.X), $($after.Y-$r.Y)"
+            if([Math]::Abs($after.X-$r.X) -lt 20){throw 'Title bar did not move'}
           } finally { taskkill /PID $app.Id /T /F }
       - uses: actions/upload-artifact@v4
         if: always()
