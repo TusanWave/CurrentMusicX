@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 1be5aa3d7ce26f786bb034bdb919dc9169b6f9ae
+          ref: ed4d6d0c8948347d802be349389a3c44a51e6df4
           persist-credentials: false
           sparse-checkout: |
             desktop
@@ -45,7 +45,7 @@ jobs:
           python pack.py
       - name: Windows native smoke and WAV decode
         run: |
-          cd outputs/Windows-1.6.19/CurrentMusic
+          cd outputs/Windows-1.6.21/CurrentMusic
           & .\runtime\bin\java.exe -cp 'checks;app/*' WindowsSmoke
           if ($LASTEXITCODE) { exit 1 }
           @'
@@ -74,7 +74,7 @@ jobs:
       - name: Launch actual executable and capture application window
         if: '!cancelled() && steps.build.outcome != ''failure'''
         run: |
-          cd outputs/Windows-1.6.19/CurrentMusic
+          cd outputs/Windows-1.6.21/CurrentMusic
           Add-Type -AssemblyName System.Drawing
           Add-Type @'
           using System;
